@@ -2,7 +2,7 @@ import { client } from '@/lib/sanity';
 
 export async function GET() {
   try {
-    const query = `*[_type == "studio"] | order(order asc, _createdAt asc) {
+    const query = `*[_type == "studio" && coalesce(isVisible, true) == true] | order(order asc, _createdAt asc) {
       _id,
       title,
       studioName,
