@@ -225,7 +225,7 @@ const Hero = ({
   }
 
   /** Taller hero on homepage only (matches pageSlug home / '/') */
-  const maxHeroVh = actualSlug === 'home' ? 85 : 75;
+  const maxHeroVh = 75;
   const maxHeroPx = `${maxHeroVh}vh` as const;
 
   return (
