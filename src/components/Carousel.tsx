@@ -302,7 +302,7 @@ const Carousel = ({ sectionId, carousel }: CarouselProps) => {
     : { width: `${slideWidthPercent}%` };
 
   const showArrows = canAutoScroll;
-  const imageViewportAspectRatio = `${16 * visibleCount} / 9`;
+  const imageViewportAspectRatio = `${2 * visibleCount} / 3`;
 
   const arrowInsetLeftClassName = isCardsLayout ? 'left-0 md:left-3' : 'left-0';
   const arrowInsetRightClassName = isCardsLayout ? 'right-0 md:right-3' : 'right-0';

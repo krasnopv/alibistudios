@@ -2,17 +2,82 @@
 
 import { useEffect, useState, useRef } from 'react';
 import Image from 'next/image';
+import { PortableText, type PortableTextBlock, type PortableTextComponents } from '@portabletext/react';
 import { getEmbedUrl } from '@/lib/videoUtils';
 import { useEmbeddedVideoPlayer } from '@/hooks/useEmbeddedVideoPlayer';
+
+const OVERLAY_DURATION_SECONDS = 5;
+const OVERLAY_FADE_MS = 800;
+
+type HeroRichText = string | PortableTextBlock[];
 
 interface HeroVideo {
   videoUrl: string;
   originalUrl?: string; // Store original URL for embedded videos
   posterUrl?: string;
-  title?: string;
-  subtitle?: string;
+  title?: HeroRichText | null;
+  subtitle?: HeroRichText | null;
   videoType?: 'vimeo' | 'youtube' | 'custom';
   isEmbeddable?: boolean;
+}
+
+function hasHeroText(value?: HeroRichText | null): boolean {
+  if (!value) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return Array.isArray(value) && value.length > 0;
+}
+
+const heroTextComponents: PortableTextComponents = {
+  block: ({ children }) => <span className="block">{children}</span>,
+  marks: {
+    em: ({ children }) => <em>{children}</em>,
+    strong: ({ children }) => <strong className="font-medium">{children}</strong>,
+    underline: ({ children }) => <u>{children}</u>,
+    link: ({ children, value }) => (
+      <a href={value?.href} target="_blank" rel="noopener noreferrer" className="underline">
+        {children}
+      </a>
+    )
+  }
+};
+
+function renderHeroString(value: string) {
+  return value.split(/(<em>.*?<\/em>|<i>.*?<\/i>|<strong>.*?<\/strong>)/gi).map((part, index) => {
+    const match = /^<(em|i|strong)>(.*?)<\/\1>$/i.exec(part);
+    if (match) {
+      const text = match[2];
+      return match[1].toLowerCase() === 'strong' ? (
+        <strong key={index} className="font-medium">{text}</strong>
+      ) : (
+        <em key={index}>{text}</em>
+      );
+    }
+    return <span key={index}>{part.replace(/\s+/g, ' ')}</span>;
+  });
+}
+
+function getHeroTextValue(value?: HeroRichText | null): string {
+  if (!value) return '';
+  if (typeof value === 'string') {
+    return value.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  }
+  return value
+    .map((block) =>
+      (block.children ?? [])
+        .map((child) => ('text' in child ? String(child.text ?? '') : ''))
+        .join('')
+    )
+    .join(' ')
+    .trim();
+}
+
+function renderHeroText(value?: HeroRichText | null) {
+  if (!value) return null;
+  if (typeof value === 'string') return renderHeroString(value);
+  if (Array.isArray(value) && value.length > 0) {
+    return <PortableText value={value} components={heroTextComponents} />;
+  }
+  return null;
 }
 
 interface HeroProps {
@@ -38,6 +103,8 @@ const Hero = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isFadingOut, setIsFadingOut] = useState(false);
   const [useFullWidth, setUseFullWidth] = useState(false);
+  const [overlayPhase, setOverlayPhase] = useState<'hidden' | 'visible' | 'fading'>('hidden');
+  const [overlayReady, setOverlayReady] = useState(false);
 
   // Use embedded video player hook for YouTube/Vimeo
   const { setMuted: setPlayerMuted, isReady: isPlayerReady } = useEmbeddedVideoPlayer({
@@ -85,6 +152,8 @@ const Hero = ({
           };
           
           setHeroData(videoData);
+          setOverlayReady(false);
+          setOverlayPhase('hidden');
           console.log('Video data set - posterUrl:', videoData.posterUrl);
           
           // Reset loading state when new video data is fetched
@@ -109,12 +178,17 @@ const Hero = ({
     fetchHeroData();
   }, [actualSlug, dataSource]);
 
+  const handlePosterLoaded = () => {
+    setOverlayReady(true);
+  };
+
   const handleVideoError = () => {
     console.error('Video failed to load');
     startFadeOut();
   };
 
   const handleVideoLoaded = () => {
+    setOverlayReady(true);
     // Wait 1 second after video loads before starting fade-out
     setTimeout(() => {
       startFadeOut();
@@ -122,6 +196,7 @@ const Hero = ({
   };
 
   const handleIframeLoaded = () => {
+    setOverlayReady(true);
     // Check iframe dimensions and compare with screen width
     if (iframeRef.current) {
       // Calculate the width that would be used by the viewport-height-based approach
@@ -155,6 +230,34 @@ const Hero = ({
   const isEmbeddable = heroData?.isEmbeddable === true;
   const hasPosterOnly = !isSanityVideo && heroData?.posterUrl;
   const hasAnyMedia = isSanityVideo || hasPosterOnly;
+  const showOverlay = Boolean(
+    hasAnyMedia && dataSource === 'page' && (hasHeroText(heroData?.title) || hasHeroText(heroData?.subtitle))
+  );
+
+  useEffect(() => {
+    if (showOverlay && !heroData?.posterUrl) {
+      setOverlayReady(true);
+    }
+  }, [showOverlay, heroData?.posterUrl]);
+
+  useEffect(() => {
+    if (!showOverlay || !overlayReady) return;
+
+    setOverlayPhase('visible');
+    const fadeTimer = window.setTimeout(
+      () => setOverlayPhase('fading'),
+      OVERLAY_DURATION_SECONDS * 1000
+    );
+    const hideTimer = window.setTimeout(
+      () => setOverlayPhase('hidden'),
+      OVERLAY_DURATION_SECONDS * 1000 + OVERLAY_FADE_MS
+    );
+
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, [showOverlay, overlayReady]);
   
   // Fallback timeout to hide preloader if load events don't fire
   useEffect(() => {
@@ -249,7 +352,7 @@ const Hero = ({
               // Use Hero Video Poster (pages) or Hero Image (services) from Sanity
               <img
                 src={heroData.posterUrl}
-                alt={heroData.title || 'Loading'}
+                alt={getHeroTextValue(heroData?.title) || 'Loading'}
                 className="w-full h-full object-cover"
                 style={{
                   aspectRatio: '16/9',
@@ -257,6 +360,7 @@ const Hero = ({
                   maxHeight: maxHeroPx,
                   objectFit: 'cover'
                 }}
+                onLoad={handlePosterLoaded}
                 onError={() => {
                   console.error('Preloader poster image failed to load:', heroData.posterUrl);
                 }}
@@ -321,7 +425,7 @@ const Hero = ({
                 }}
                 allow="autoplay; fullscreen; picture-in-picture"
                 allowFullScreen
-                title={heroData.title || 'Hero video'}
+                title={getHeroTextValue(heroData?.title) || 'Hero video'}
                 onLoad={handleIframeLoaded}
               />
             </div>
@@ -352,7 +456,7 @@ const Hero = ({
           // Show Sanity poster image
           <img
             src={heroData.posterUrl}
-            alt={heroData.title || 'Hero image'}
+            alt={getHeroTextValue(heroData?.title) || 'Hero image'}
             className="w-full block"
             style={{
               aspectRatio: '16/9',
@@ -362,6 +466,7 @@ const Hero = ({
               padding: 0,
               objectFit: 'cover'
             }}
+            onLoad={handlePosterLoaded}
           />
         ) : (
           // Show nothing when no Sanity media
@@ -377,27 +482,53 @@ const Hero = ({
           />
         )}
         
-        {/* Hero Content Overlay */}
-        {/* {(heroData?.title || heroData?.subtitle) && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-            <div className="text-center text-white">
-              {heroData.title && (
-                <h1 className="text-4xl md:text-6xl font-bold mb-4">
-                  {heroData.title}
+        {showOverlay && overlayPhase !== 'hidden' && (
+          <div
+            className={`pointer-events-none absolute inset-0 z-[60] ease-out ${
+              overlayPhase === 'fading' ? 'opacity-0' : 'opacity-100'
+            }`}
+            style={{ transitionProperty: 'opacity', transitionDuration: `${OVERLAY_FADE_MS}ms` }}
+          >
+            <div
+              className="absolute inset-0"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle, transparent 0 1.1px, rgba(0,0,0,0.30) 1.6px), radial-gradient(ellipse at center, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.35) 100%)',
+                backgroundSize: '4px 4px, 100% 100%'
+              }}
+            />
+            <div className="relative flex h-full w-full flex-col items-center justify-center px-[7vw] text-center md:px-[10vw]">
+              {hasHeroText(heroData?.title) && (
+                <h1
+                  className="max-w-[1150px] font-light leading-[1.2] text-white [&_a]:text-white [&_a]:underline [&_p]:mb-0"
+                  style={{
+                    fontSize: 'clamp(28px, 3.2vw, 56px)',
+                    fontWeight: 300,
+                    textShadow: '0 2px 18px rgba(0,0,0,.55), 0 0 2px rgba(0,0,0,.4)'
+                  }}
+                >
+                  {renderHeroText(heroData?.title)}
                 </h1>
               )}
-              {heroData.subtitle && (
-                <p className="text-lg md:text-xl opacity-90">
-                  {heroData.subtitle}
-                </p>
+              {hasHeroText(heroData?.subtitle) && (
+                <div
+                  className="!mb-0 mt-7 max-w-[900px] font-light leading-[1.45] text-white/95 [&_a]:text-white [&_a]:underline [&_p]:mb-0"
+                  style={{
+                    fontSize: 'clamp(16px, 1.5vw, 26px)',
+                    fontWeight: 300,
+                    textShadow: '0 1px 12px rgba(0,0,0,.6)'
+                  }}
+                >
+                  {renderHeroText(heroData?.subtitle)}
+                </div>
               )}
             </div>
           </div>
-        )} */}
-        
-        {/* Sound Toggle Button - Show for both direct video files and embedded videos, but hide on homepage */}
-        {isSanityVideo && actualSlug !== 'home' && (
-          <div className="absolute bottom-2 left-0 right-0 z-10">
+        )}
+
+        {/* Sound Toggle Button - Show for both direct video files and embedded videos */}
+        {isSanityVideo && (
+          <div className="absolute bottom-2 left-0 right-0 z-[70]">
             <div className="container mx-auto px-4 sm:px-6 lg:px-8">
               <div className="flex justify-start">
                 <button

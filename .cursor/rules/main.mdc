@@ -4,6 +4,7 @@ globs:
 alwaysApply: true
 ---
 
-- Don't run build after styles changes or minor code changes!
+- Don't run build after each edit, especially light/minor edits; build only when explicitly requested or when changes are substantial.
 - Force git commit after new files added or after files structure changed.
 - Commit to git ONLY if previous build was success!
+- Always run `rm -rf .next` before each `npm run build` run.
